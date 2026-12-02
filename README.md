@@ -10,7 +10,7 @@ Integrators only accept routes from builders (`setters`) they trust not to waste
 
 1. While building a block, the builder finds a better route for an upcoming swap and posts it right before that transaction.
 2. The integrator calls `swap(req, callback)`. With `callback` set and a route live, the settler calls back `routeAvailable(setter)` on the integrator. If it accepts that builder, it returns its floor. Otherwise it reverts. Without `callback`, the integrator checks the setter with `peek(req)` beforehand.
-3. If the route pays at least the floor (the callback's return with `callback`, else `req.amountOutMin`), the swap goes through. Otherwise it reverts, and so does `swap` when there's no route or the integrator declined. In every case the integrator falls back to its own route.
+3. If the route pays at least `req.amountOutMin` and, when called, the floor returned by the callback, the swap goes through. Otherwise it reverts, and so does `swap` when there's no route or the integrator declined. In every case the integrator falls back to its own route.
 4. Importantly, the builder already checks step 3 while building the block. If the route doesn't pay enough or doesn't satisfy the caller, the builder doesn't set it, and it never lands on chain.
 
 A route only lives for one swap, in the block it was posted in.
@@ -25,7 +25,7 @@ This is a proof of concept and has not been audited.
 - **One route, used once.** A route is used by a single swap and is gone after it. Nothing is keyed or hashed, so there are no slot collisions, and a route never lingers into later blocks.
 - **Simple integration.** Integrators pass their request to `peek` or `swap`, so builders always see it in simulation. The callback is optional.
 - **Venues can see JIT flow.** While a route runs, `currentRoute()` returns its setter and the caller of `swap`, so a venue can quote tighter for builders it trusts. The router's address alone can't show this, since anyone can post a route through any router.
-- **The caller's own floor.** `amountOutMin` is part of the request. With the callback, the integrator instead sets it only once it knows a route is live, for example after pricing its own route. `swap` checks it, so a plain `try`/`catch` gives a clean fallback. Nothing relies on the builder's word.
+- **The caller's own floor.** `amountOutMin` is part of the request. The integrator can raise it in the callback, for example after pricing its own route. `swap` checks the effective floor, so a plain `try`/`catch` gives a clean fallback. Nothing relies on the builder's word.
 - **Small trust surface.** The contract holds no funds, has no owner and can't be upgraded. Routes run from a sandbox that holds no approvals, so approving the settler is safe.
 - **No external dependencies.** No registry and no signatures. Posting a route is a single transaction.
 

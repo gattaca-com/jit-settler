@@ -46,15 +46,15 @@ interface IJITEvents {
 /// @notice Implemented by callers of `swap` with `callback` set.
 interface ISettlerCaller {
     /// @notice Called by `swap` with `callback` set when a route is live. Return the least
-    ///         `recipient` must receive to run it, or revert to decline it. It replaces
-    ///         `req.amountOutMin`.
+    ///         `recipient` must receive to run it, or revert to decline it. The settler enforces
+    ///         the greater of this value and `req.amountOutMin`.
     function routeAvailable(address setter) external returns (uint256 amountOutMin);
 }
 
 /// @title JITSettler
 /// @notice Based on flashbots/JITSettler (swap-with-callback, ea9eecf), with its two swap paths
 ///         merged into one `swap`. With `callback` set, the settler asks the caller whether to run
-///         the live route and for its floor; without it, `req.amountOutMin` is the floor.
+///         the live route and lets it raise the floor above `req.amountOutMin`.
 contract JITSettler is IJITEvents {
     struct RouteHeader {
         address setter;
@@ -117,14 +117,12 @@ contract JITSettler is IJITEvents {
     function swap(Request calldata req, bool callback) external returns (uint256 amountOut) {
         (bool live, RouteHeader memory header) = _consumeRoute();
         if (!live) revert NoRoute();
-        uint256 amountOutMin;
+        uint256 amountOutMin = req.amountOutMin;
         if (callback) {
             uint256 writes = _routeWrites;
-            bool accepted;
-            (accepted, amountOutMin) = _askCaller(header.setter);
+            (bool accepted, uint256 callbackAmountOutMin) = _askCaller(header.setter);
             if (!accepted || _routeWrites != writes) revert RouteDeclined();
-        } else {
-            amountOutMin = req.amountOutMin;
+            if (callbackAmountOutMin > amountOutMin) amountOutMin = callbackAmountOutMin;
         }
         // Loaded after the callback but before any other external call, so a reentrant setRoute
         // can't change it.
