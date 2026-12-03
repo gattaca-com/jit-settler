@@ -1,42 +1,37 @@
-# JIT Settler (PoC)
+# JIT Settlement
 
-A contract that lets a block builder plug a better route into a swap, just in time, inside the block it builds.
+A swap route can go stale before it executes. Earlier transactions move pool prices, open paths through other pools, and bring in fresh quotes from proprietary AMMs. A block builder can search for better routes off-chain against the state where the swap will actually execute.
 
-## Assumptions and guarantees
+A builder can collect routes from solvers and simulate them at the swap's position. It can post the best qualifying route immediately before the swap if both the swap and the enclosing transaction succeed in simulation. The integrator can use that route or fall back to its own. Integrators choose which setters they trust with the gas cost of a failed attempt. The settler pulls the specified ERC-20 input amount and checks the recipient's output balance increase against the integrator's floor.
 
-Integrators only accept routes from builders (`setters`) they trust not to waste their gas. That trust does not extend to their funds. A route can't take anything the caller didn't send, and the caller still fully enforces its own `amountOutMin`. If a route pays less, the swap reverts and the caller falls back to its own route. What an accepted builder does guarantee is that it never includes a caller's transaction in a block with a route set unless the caller's entire transaction succeeded and the call to `swap` was not reverted in its simulation with that route.
+## Integrate a swap
 
-## How it works
+**TODO** Add the Ethereum mainnet address after redeployment.
 
-1. While building a block, the builder finds a better route for an upcoming swap and posts it right before that transaction.
-2. The integrator calls `swap(req, callback)`. With `callback` set and a route live, the settler calls back `routeAvailable(setter)` on the integrator. If it accepts that builder, it returns its floor. Otherwise it reverts. Without `callback`, the integrator checks the setter with `peek(req)` beforehand.
-3. If the route pays at least `req.amountOutMin` and, when called, the floor returned by the callback, the swap goes through. Otherwise it reverts, and so does `swap` when there's no route or the integrator declined. In every case the integrator falls back to its own route.
-4. Importantly, the builder already checks step 3 while building the block. If the route doesn't pay enough or doesn't satisfy the caller, the builder doesn't set it, and it never lands on chain.
+Import [`IJITSettler`](src/interfaces/IJITSettler.sol) and use `IJITSettler.Request` to pass swap parameters.
 
-A route only lives for one swap, in the block it was posted in.
+A request carries the input and output token addresses, the input amount, the minimum output, and the recipient. Use raw token units and wrap native ETH before using the settler. In simulation, the builder reads the request from `peek` in the basic flow or from `swap` in the callback flow.
 
-This is a proof of concept and has not been audited.
+### Basic flow
 
-## Strengths
+1. Call `peek(req)`. It returns the live route's setter, or the zero address if no route is live.
+2. If you accept the setter, make sure the settler has allowance for `req.amountIn` of `req.tokenIn`, and call `swap(req, false)`.
+3. Run your default route if there is no accepted setter or if `swap` reverts. A trusted builder only posts a route after both `swap` and the enclosing transaction succeed in simulation, so a revert after accepting the setter is unexpected.
 
-- **Open to any builder.** Anyone can post a route, with no keys or registry. Integrators integrate once and decide for themselves which builders they accept.
-- **Any executor.** A route is just a contract address and calldata. Each builder brings its own contract and venues, and adding a venue never means redeploying anything shared.
-- **No fee logic.** The contract has no fees or treasury. Builders make sure they are paid during simulation.
-- **One route, used once.** A route is used by a single swap and is gone after it. Nothing is keyed or hashed, so there are no slot collisions, and a route never lingers into later blocks.
-- **Simple integration.** Integrators pass their request to `peek` or `swap`, so builders always see it in simulation. The callback is optional.
-- **Venues can see JIT flow.** While a route runs, `currentRoute()` returns its setter and the caller of `swap`, so a venue can quote tighter for builders it trusts. The router's address alone can't show this, since anyone can post a route through any router.
-- **The caller's own floor.** `amountOutMin` is part of the request. The integrator can raise it in the callback, for example after pricing its own route. `swap` checks the effective floor, so a plain `try`/`catch` gives a clean fallback. Nothing relies on the builder's word.
-- **Small trust surface.** The contract holds no funds, has no owner and can't be upgraded. Routes run from a sandbox that holds no approvals, so approving the settler is safe.
-- **No external dependencies.** No registry and no signatures. Posting a route is a single transaction.
+### Callback flow
 
-## Integrating
+1. Implement [`ISettlerCaller.onJitRouteAvailable`](src/interfaces/ISettlerCaller.sol) and call `swap(req, true)`. The settler reverts with `NoRoute` if no route is live.
+2. In `onJitRouteAvailable(setter)`, authenticate the settler as `msg.sender` and check that you accept the setter. Return your output floor to accept, or revert to decline. The callback runs inside your swap call, so its entry point must be callable while the swap is in progress.
+3. Approve the input in advance or inside the callback. An approval made inside the callback rolls back if the swap reverts. The settler enforces the greater of the request and callback floors, so the callback can raise the floor to the output your default route would give.
+4. Run your default route on any revert. Falling back is expected when no route is live or your callback declines it. A trusted builder only posts a route if simulation shows that your callback accepts it and both `swap` and the enclosing transaction succeed.
 
-- Pass your request to `peek` or `swap` even when no route is live. That's how builders see it.
-- With `callback`, implement `ISettlerCaller.routeAvailable`. Check that `msg.sender` is the settler and that the setter is a builder you accept, then return your floor to take the route or revert to decline it. Don't put it behind a reentrancy guard. It is called while your own call to `swap` is still running, so a guard makes it revert and every route is silently declined.
-- Without `callback`, call `peek(req)` first and call `swap` only if it returns a builder you accept.
-- Call `swap` in a `try`/`catch` with a gas cap, and run your own route on any revert. The route gets all the gas the call has.
-- Approve the settler for `amountIn` of `tokenIn`. With the callback, doing it inside `routeAvailable` leaves no allowance behind when no route runs.
-- Optionally call `reportDefault(req, amountOut)` after running your own route.
+A successful swap emits `JITRoutedV1`.
+
+## Provide routes
+
+Solvers submit candidate routes to the builders they work with. Any builder can post a route with `setRoute(executor, data)`. The latest post replaces the previous route and is usable once successfully in that block. Each consumer chooses which setters it accepts.
+
+The settler sends the input tokens to the executor and invokes it through the sandbox. During execution, the executor and venues can call `currentRoute()` to identify the setter and the caller of `swap`.
 
 ## Build
 
