@@ -6,7 +6,10 @@ A builder can collect routes from solvers and simulate them at the swap's positi
 
 ## Integrate a swap
 
-**TODO** Add the Ethereum mainnet address after redeployment.
+**Ethereum mainnet**
+
+- JIT Settler [`0xbCd2197F1A5Bf0c4F9e0ad1dBf825Cc0AF18b97c`](https://repo.sourcify.dev/1/0xbCd2197F1A5Bf0c4F9e0ad1dBf825Cc0AF18b97c)
+- Sandbox [`0xBC808386A00473ef21648065036281248ED3bFce`](https://repo.sourcify.dev/1/0xBC808386A00473ef21648065036281248ED3bFce)
 
 Import [`IJITSettler`](src/interfaces/IJITSettler.sol) and use `IJITSettler.Request` to pass swap parameters.
 
